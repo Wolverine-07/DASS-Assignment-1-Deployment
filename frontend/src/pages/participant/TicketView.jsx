@@ -4,7 +4,7 @@ import API from '../../api/axios';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import { QRCodeSVG } from 'qrcode.react';
 import { format } from 'date-fns';
-import { HiCalendar, HiLocationMarker, HiTicket, HiArrowLeft } from 'react-icons/hi';
+import { HiCalendar, HiLocationMarker, HiTicket, HiArrowLeft, HiClock } from 'react-icons/hi';
 import { useNavigate } from 'react-router-dom';
 
 const TicketView = () => {
@@ -45,20 +45,42 @@ const TicketView = () => {
             <p className="opacity-80 mt-1">{ticket.ticketId}</p>
           </div>
 
-          {/* QR Code */}
-          <div className="p-8 flex justify-center border-b border-dashed border-gray-200">
-            <div className="bg-white p-4 rounded-xl shadow-sm">
-              <QRCodeSVG
-                value={JSON.stringify({
-                  ticketId: ticket.ticketId,
-                  eventId: ticket.event?._id,
-                  eventName: ticket.event?.name
-                })}
-                size={200}
-                level="H"
-              />
+          {/* QR Code — only shown for confirmed/attended tickets */}
+          {ticket.paymentStatus === 'pending' ? (
+            <div className="p-8 text-center border-b border-dashed border-gray-200">
+              <div className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-amber-50 text-amber-700 font-medium">
+                <HiClock className="w-5 h-5" />
+                Payment Pending Approval
+              </div>
+              <p className="text-sm text-gray-500 mt-2">
+                Your QR code will be available once the organizer approves your payment.
+              </p>
             </div>
-          </div>
+          ) : ticket.paymentStatus === 'rejected' ? (
+            <div className="p-8 text-center border-b border-dashed border-gray-200">
+              <div className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-red-50 text-red-700 font-medium">
+                Payment Rejected
+              </div>
+              <p className="text-sm text-gray-500 mt-2">
+                Please contact the organizer for more details.
+              </p>
+            </div>
+          ) : (
+            <div className="p-8 flex justify-center border-b border-dashed border-gray-200">
+              <div className="bg-white p-4 rounded-xl shadow-sm">
+                <QRCodeSVG
+                  value={JSON.stringify({
+                    ticketId: ticket.ticketId,
+                    eventId: ticket.event?._id,
+                    participantId: ticket.participant?._id,
+                    eventName: ticket.event?.name
+                  })}
+                  size={200}
+                  level="H"
+                />
+              </div>
+            </div>
+          )}
 
           {/* Details */}
           <div className="p-6 space-y-4">

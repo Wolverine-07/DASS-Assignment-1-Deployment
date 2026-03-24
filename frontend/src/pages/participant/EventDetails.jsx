@@ -292,16 +292,28 @@ const EventDetails = () => {
             <div className="mt-6 pt-6 border-t border-gray-100">
               {registered ? (
                 <div className="text-center">
-                  <div className="badge badge-success text-base px-4 py-2 mb-2">
-                    <HiTicket className="w-4 h-4 mr-2" /> Registered
-                  </div>
-                  <p className="text-sm text-gray-500">Ticket: {registered.ticketId}</p>
-                  <button
-                    onClick={() => navigate(`/participant/ticket/${registered.ticketId}`)}
-                    className="btn-secondary w-full mt-3"
-                  >
-                    View Ticket
-                  </button>
+                  {registered.status === 'pending' ? (
+                    <>
+                      <div className="badge badge-warning text-base px-4 py-2 mb-2">
+                        <HiClock className="w-4 h-4 mr-2" /> Payment Pending
+                      </div>
+                      <p className="text-sm text-gray-500">Ref: {registered.ticketId}</p>
+                      <p className="text-xs text-gray-400 mt-1">Your ticket will be available after the organizer approves your payment.</p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="badge badge-success text-base px-4 py-2 mb-2">
+                        <HiTicket className="w-4 h-4 mr-2" /> Registered
+                      </div>
+                      <p className="text-sm text-gray-500">Ticket: {registered.ticketId}</p>
+                      <button
+                        onClick={() => navigate(`/participant/ticket/${registered.ticketId}`)}
+                        className="btn-secondary w-full mt-3"
+                      >
+                        View Ticket
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : canRegister() ? (
                 <>

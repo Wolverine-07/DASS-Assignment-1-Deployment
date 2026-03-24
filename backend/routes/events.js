@@ -220,6 +220,31 @@ router.post('/', auth, authorize('organizer'), upload.single('image'), async (re
       eventData.tags = JSON.parse(eventData.tags);
     }
 
+    // Date validation
+    const now = new Date();
+    const startDate = new Date(eventData.startDate);
+    const endDate = new Date(eventData.endDate);
+    const regDeadline = new Date(eventData.registrationDeadline);
+
+    if (isNaN(startDate) || isNaN(endDate) || isNaN(regDeadline)) {
+      return res.status(400).json({ message: 'Invalid date format' });
+    }
+    if (regDeadline <= now) {
+      return res.status(400).json({ message: 'Registration deadline must be in the future' });
+    }
+    if (startDate <= now) {
+      return res.status(400).json({ message: 'Start date must be in the future' });
+    }
+    if (endDate <= now) {
+      return res.status(400).json({ message: 'End date must be in the future' });
+    }
+    if (regDeadline >= startDate) {
+      return res.status(400).json({ message: 'Registration deadline must be before start date' });
+    }
+    if (startDate >= endDate) {
+      return res.status(400).json({ message: 'Start date must be before end date' });
+    }
+
     const event = new Event(eventData);
     await event.save();
 
@@ -298,6 +323,22 @@ router.put('/:id', auth, authorize('organizer'), upload.single('image'), async (
           venue: event.venue || 'TBD',
           fee: event.fee
         });
+      }
+    }
+
+    // Date validation on update (for editable date fields)
+    if (updateData.registrationDeadline) {
+      const now = new Date();
+      const newDeadline = new Date(updateData.registrationDeadline);
+      const eventStartDate = new Date(event.startDate);
+      if (isNaN(newDeadline)) {
+        return res.status(400).json({ message: 'Invalid registration deadline format' });
+      }
+      if (newDeadline <= now) {
+        return res.status(400).json({ message: 'Registration deadline must be in the future' });
+      }
+      if (newDeadline >= eventStartDate) {
+        return res.status(400).json({ message: 'Registration deadline must be before the event start date' });
       }
     }
 
@@ -391,21 +432,11 @@ router.post(
 
     const ticketId = `TKT-${uuidv4().substring(0, 8).toUpperCase()}`;
 
-    // Generate QR code
-    const qrData = JSON.stringify({
-      ticketId,
-      eventId: event._id,
-      participantId: req.user._id,
-      eventName: event.name
-    });
-    const qrCode = await QRCode.toDataURL(qrData);
-
     const registrationData = {
       event: event._id,
       participant: req.user._id,
       ticketId,
       type: event.type,
-      qrCode,
       formResponses
     };
 
@@ -452,6 +483,18 @@ router.post(
       }
     }
 
+    // Generate QR code only for confirmed registrations (not pending merchandise)
+    const isPending = registrationData.paymentStatus === 'pending';
+    if (!isPending) {
+      const qrData = JSON.stringify({
+        ticketId,
+        eventId: event._id,
+        participantId: req.user._id,
+        eventName: event.name
+      });
+      registrationData.qrCode = await QRCode.toDataURL(qrData);
+    }
+
     const registration = new Registration(registrationData);
     await registration.save();
 
@@ -460,21 +503,36 @@ router.post(
     event.trendingScore = event.viewCount + (event.registrationCount * 5);
     await event.save();
 
-    // Send email
+    // Send email — different content for pending vs confirmed
     try {
-      await sendEmail({
-        to: req.user.email,
-        subject: `Registration Confirmed - ${event.name}`,
-        html: `
-          <h2>Registration Confirmed!</h2>
-          <p>Hi ${req.user.firstName},</p>
-          <p>You have successfully registered for <strong>${event.name}</strong>.</p>
-          <p><strong>Ticket ID:</strong> ${ticketId}</p>
-          <p><strong>Date:</strong> ${new Date(event.startDate).toLocaleDateString()}</p>
-          <p><strong>Venue:</strong> ${event.venue || 'TBD'}</p>
-          <p>Show your ticket QR code at the event for check-in.</p>
-        `
-      });
+      if (isPending) {
+        await sendEmail({
+          to: req.user.email,
+          subject: `Order Received — Awaiting Approval - ${event.name}`,
+          html: `
+            <h2>Order Received!</h2>
+            <p>Hi ${req.user.firstName},</p>
+            <p>Your order for <strong>${event.name}</strong> has been received and is awaiting payment approval.</p>
+            <p><strong>Ticket ID:</strong> ${ticketId}</p>
+            <p><strong>Amount:</strong> ₹${registrationData.totalAmount || event.fee}</p>
+            <p>You will receive a confirmation email once your payment is approved by the organizer.</p>
+          `
+        });
+      } else {
+        await sendEmail({
+          to: req.user.email,
+          subject: `Registration Confirmed - ${event.name}`,
+          html: `
+            <h2>Registration Confirmed!</h2>
+            <p>Hi ${req.user.firstName},</p>
+            <p>You have successfully registered for <strong>${event.name}</strong>.</p>
+            <p><strong>Ticket ID:</strong> ${ticketId}</p>
+            <p><strong>Date:</strong> ${new Date(event.startDate).toLocaleDateString()}</p>
+            <p><strong>Venue:</strong> ${event.venue || 'TBD'}</p>
+            <p>Show your ticket QR code at the event for check-in.</p>
+          `
+        });
+      }
     } catch (emailErr) {
       console.error('Email send error:', emailErr);
     }
@@ -607,6 +665,17 @@ router.put('/:id/registrations/:regId/approve', auth, authorize('organizer'), as
     registration.paymentStatus = 'approved';
     registration.status = 'confirmed';
 
+    // Generate QR code now that payment is approved
+    if (!registration.qrCode) {
+      const qrData = JSON.stringify({
+        ticketId: registration.ticketId,
+        eventId: event._id,
+        participantId: registration.participant._id,
+        eventName: event.name
+      });
+      registration.qrCode = await QRCode.toDataURL(qrData);
+    }
+
     // Decrement stock for merchandise
     if (event.type === 'merchandise' && registration.merchandiseSelections) {
       for (const sel of registration.merchandiseSelections) {
@@ -618,7 +687,7 @@ router.put('/:id/registrations/:regId/approve', auth, authorize('organizer'), as
 
     await registration.save();
 
-    // Send confirmation email
+    // Send confirmation email with ticket info
     try {
       await sendEmail({
         to: registration.participant.email,
@@ -627,6 +696,9 @@ router.put('/:id/registrations/:regId/approve', auth, authorize('organizer'), as
           <h2>Payment Approved!</h2>
           <p>Your payment for <strong>${event.name}</strong> has been approved.</p>
           <p><strong>Ticket ID:</strong> ${registration.ticketId}</p>
+          <p><strong>Date:</strong> ${new Date(event.startDate).toLocaleDateString()}</p>
+          <p><strong>Venue:</strong> ${event.venue || 'TBD'}</p>
+          <p>Your ticket with QR code is now available in your dashboard. Show it at the event for check-in.</p>
         `
       });
     } catch (e) { console.error('Email error', e); }
@@ -691,6 +763,10 @@ router.post('/:id/scan', auth, authorize('organizer'), async (req, res) => {
 
     if (registration.status === 'cancelled' || registration.status === 'rejected') {
       return res.status(400).json({ message: 'This registration has been cancelled/rejected' });
+    }
+
+    if (registration.paymentStatus === 'pending') {
+      return res.status(400).json({ message: 'Payment not yet approved for this registration' });
     }
 
     if (registration.attended) {

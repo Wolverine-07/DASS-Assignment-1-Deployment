@@ -5,11 +5,12 @@ import LoadingSpinner from '../../components/LoadingSpinner';
 import DiscussionForum from '../../components/DiscussionForum';
 import toast from 'react-hot-toast';
 import { format } from 'date-fns';
-import { Html5Qrcode } from 'html5-qrcode';
+import jsQR from 'jsqr';
 import {
   HiArrowLeft, HiPencil, HiUserGroup, HiChartBar, HiDownload,
   HiCheck, HiX, HiQrcode, HiEye, HiClock, HiCheckCircle,
-  HiChatAlt2, HiStar, HiCamera, HiStop, HiUpload
+  HiChatAlt2, HiStar, HiCamera, HiStop, HiUpload,
+  HiPlus, HiTrash, HiArrowUp, HiArrowDown, HiLockClosed
 } from 'react-icons/hi';
 
 const OrganizerEventDetail = () => {
@@ -36,7 +37,9 @@ const OrganizerEventDetail = () => {
   });
   const [feedbackFilter, setFeedbackFilter] = useState('all');
   const scannerRef = useRef(null);
-  const scannerElementId = `qr-scanner-${id}`;
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const animationRef = useRef(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -62,7 +65,11 @@ const OrganizerEventDetail = () => {
           registrationDeadline: eventRes.data.event.registrationDeadline?.slice(0, 16),
           registrationLimit: eventRes.data.event.registrationLimit,
           venue: eventRes.data.event.venue,
-          status: eventRes.data.event.status
+          status: eventRes.data.event.status,
+          customForm: (eventRes.data.event.customForm || []).map(f => ({
+            ...f,
+            optionsInput: (f.options || []).join(', ')
+          }))
         });
       } catch (err) {
         console.error(err);
@@ -75,21 +82,95 @@ const OrganizerEventDetail = () => {
 
   useEffect(() => {
     return () => {
-      if (scannerRef.current) {
-        scannerRef.current.stop().catch(() => {});
-        scannerRef.current.clear().catch(() => {});
-      }
+      stopScanner();
     };
   }, []);
 
+  const FIELD_TYPES = [
+    { value: 'text', label: 'Text Input' },
+    { value: 'textarea', label: 'Text Area' },
+    { value: 'number', label: 'Number' },
+    { value: 'email', label: 'Email' },
+    { value: 'dropdown', label: 'Dropdown' },
+    { value: 'radio', label: 'Radio Buttons' },
+    { value: 'checkbox', label: 'Checkboxes' },
+    { value: 'date', label: 'Date' },
+    { value: 'file', label: 'File Upload' },
+  ];
+  const OPTION_FIELD_TYPES = new Set(['dropdown', 'radio', 'checkbox']);
+
+  const addEditFormField = () => {
+    setEditForm(prev => ({
+      ...prev,
+      customForm: [...(prev.customForm || []), { label: '', type: 'text', required: false, options: [], optionsInput: '', placeholder: '' }]
+    }));
+  };
+  const updateEditFormField = (index, field, value) => {
+    setEditForm(prev => {
+      const updated = [...(prev.customForm || [])];
+      updated[index] = { ...updated[index], [field]: value };
+      return { ...prev, customForm: updated };
+    });
+  };
+  const removeEditFormField = (index) => {
+    setEditForm(prev => ({ ...prev, customForm: (prev.customForm || []).filter((_, i) => i !== index) }));
+  };
+  const moveEditFormField = (index, direction) => {
+    setEditForm(prev => {
+      const arr = [...(prev.customForm || [])];
+      const newIdx = index + direction;
+      if (newIdx < 0 || newIdx >= arr.length) return prev;
+      const [item] = arr.splice(index, 1);
+      arr.splice(newIdx, 0, item);
+      return { ...prev, customForm: arr };
+    });
+  };
+
   const handleUpdate = async () => {
     try {
-      const res = await API.put(`/events/${id}`, editForm);
+      // Date validation for registration deadline edit
+      if (editForm.registrationDeadline) {
+        const now = new Date();
+        const newDeadline = new Date(editForm.registrationDeadline);
+        if (newDeadline <= now) {
+          return toast.error('Registration deadline must be in the future');
+        }
+        if (event && newDeadline >= new Date(event.startDate)) {
+          return toast.error('Registration deadline must be before start date');
+        }
+      }
+
+      const payload = { ...editForm };
+      // Normalize customForm options before sending
+      if (payload.customForm) {
+        payload.customForm = payload.customForm.map(f => {
+          const { optionsInput, ...rest } = f;
+          return {
+            ...rest,
+            options: OPTION_FIELD_TYPES.has(f.type)
+              ? (optionsInput ?? (f.options || []).join(', ')).split(',').map(s => s.trim()).filter(Boolean)
+              : []
+          };
+        });
+      }
+
+      const formData = new FormData();
+      Object.entries(payload).forEach(([key, value]) => {
+        if (key === 'customForm') {
+          formData.append(key, JSON.stringify(value));
+        } else if (value !== undefined && value !== null) {
+          formData.append(key, value);
+        }
+      });
+
+      const res = await API.put(`/events/${id}`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
       setEvent(res.data);
       setEditing(false);
       toast.success('Event updated!');
     } catch (err) {
-      toast.error('Failed to update');
+      toast.error(err.response?.data?.message || 'Failed to update');
     }
   };
 
@@ -169,18 +250,20 @@ const OrganizerEventDetail = () => {
   };
 
   const stopScanner = async () => {
-    if (!scannerRef.current) return;
-
-    try {
-      if (scannerActive) {
-        await scannerRef.current.stop();
-      }
-      await scannerRef.current.clear();
-    } catch (_e) {
-      // ignore scanner shutdown errors
-    } finally {
-      setScannerActive(false);
+    // Cancel animation frame loop
+    if (animationRef.current) {
+      cancelAnimationFrame(animationRef.current);
+      animationRef.current = null;
     }
+    // Stop all media tracks
+    if (scannerRef.current) {
+      scannerRef.current.getTracks().forEach(t => t.stop());
+      scannerRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setScannerActive(false);
   };
 
   useEffect(() => {
@@ -194,23 +277,65 @@ const OrganizerEventDetail = () => {
       setScannerError('');
       await stopScanner();
 
-      const scanner = new Html5Qrcode(scannerElementId);
-      scannerRef.current = scanner;
-
-      await scanner.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: 220 },
-        async (decodedText) => {
-          await stopScanner();
-          setScanInput(decodedText);
-          handleScanTicket(decodedText, 'camera');
-        },
-        () => {}
-      );
-
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } }
+      });
+      scannerRef.current = stream;
       setScannerActive(true);
+
+      // Wait for React to render the video element, then attach the stream
+      setTimeout(() => {
+        const video = videoRef.current;
+        if (!video) {
+          setScannerError('Video element not available');
+          stopScanner();
+          return;
+        }
+        video.srcObject = stream;
+        video.play().then(() => {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+          let scanning = true;
+          const scanFrame = () => {
+            if (!scanning || !video.videoWidth || video.readyState < 2) {
+              animationRef.current = requestAnimationFrame(scanFrame);
+              return;
+            }
+
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            try {
+              const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const code = jsQR(imageData.data, imageData.width, imageData.height, {
+                inversionAttempts: 'dontInvert'
+              });
+
+              if (code && code.data) {
+                scanning = false;
+                setScanInput(code.data);
+                handleScanTicket(code.data, 'camera');
+                stopScanner();
+                return;
+              }
+            } catch (_e) {
+              // frame processing error, continue scanning
+            }
+
+            animationRef.current = requestAnimationFrame(scanFrame);
+          };
+
+          animationRef.current = requestAnimationFrame(scanFrame);
+        }).catch(err => {
+          setScannerError('Could not play video: ' + (err?.message || 'Unknown error'));
+          stopScanner();
+        });
+      }, 100);
     } catch (err) {
-      setScannerError(err?.message || 'Unable to start camera scanner');
+      setScannerError(err?.message || 'Unable to access camera. Please ensure camera permissions are granted.');
       await stopScanner();
     }
   };
@@ -220,15 +345,51 @@ const OrganizerEventDetail = () => {
 
     try {
       setScannerError('');
-      await stopScanner();
 
-      const scanner = new Html5Qrcode(scannerElementId);
-      scannerRef.current = scanner;
+      // Use FileReader + Image for maximum browser compatibility
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
 
-      const decodedText = await scanner.scanFile(file, false);
-      setScanInput(decodedText);
-      handleScanTicket(decodedText, 'file');
-      await scanner.clear();
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('Failed to load image'));
+        image.src = dataUrl;
+      });
+
+      // Scale up small images for better QR detection
+      const minDim = 600;
+      let w = img.width;
+      let h = img.height;
+      if (w < minDim || h < minDim) {
+        const scale = minDim / Math.min(w, h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+
+      const imageData = ctx.getImageData(0, 0, w, h);
+      const code = jsQR(imageData.data, imageData.width, imageData.height, {
+        inversionAttempts: 'attemptBoth'
+      });
+
+      if (!code || !code.data) {
+        setScannerError('Could not detect a QR code in this image. Please try a clearer, larger image of the QR code.');
+        toast.error('No QR code found in the uploaded image');
+        return;
+      }
+
+      setScanInput(code.data);
+      handleScanTicket(code.data, 'file');
     } catch (err) {
       const message = err?.message || 'Unable to read QR from image';
       setScannerError(message);
@@ -362,6 +523,8 @@ const OrganizerEventDetail = () => {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Registration Deadline</label>
                   <input type="datetime-local" className="input-field"
+                    min={new Date().toISOString().slice(0, 16)}
+                    max={event?.startDate ? new Date(event.startDate).toISOString().slice(0, 16) : undefined}
                     value={editForm.registrationDeadline}
                     onChange={e => setEditForm({ ...editForm, registrationDeadline: e.target.value })} />
                 </div>
@@ -376,6 +539,83 @@ const OrganizerEventDetail = () => {
                     onChange={e => setEditForm({ ...editForm, venue: e.target.value })} />
                 </div>
               </div>
+
+              {/* Custom Form Builder (editable only for draft events with 0 registrations) */}
+              {event?.type === 'normal' && (
+                <div className="border border-gray-200 rounded-lg p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="font-medium text-gray-900">Registration Form Fields</h4>
+                    {event.registrationCount > 0 ? (
+                      <span className="text-xs text-amber-600 flex items-center gap-1">
+                        <HiLockClosed className="w-3.5 h-3.5" /> Locked (registrations exist)
+                      </span>
+                    ) : (
+                      <button type="button" onClick={addEditFormField} className="btn-secondary text-xs flex items-center gap-1">
+                        <HiPlus className="w-3.5 h-3.5" /> Add Field
+                      </button>
+                    )}
+                  </div>
+
+                  {(!editForm.customForm || editForm.customForm.length === 0) && (
+                    <p className="text-gray-400 text-sm text-center py-2">No custom fields.</p>
+                  )}
+
+                  {event.registrationCount === 0 && editForm.customForm?.map((field, i) => (
+                    <div key={i} className="border border-gray-100 rounded-lg p-3 mb-2">
+                      <div className="flex items-start justify-between mb-2">
+                        <span className="text-xs font-medium text-gray-500">Field #{i + 1}</span>
+                        <div className="flex items-center gap-1">
+                          <button type="button" onClick={() => moveEditFormField(i, -1)} disabled={i === 0}
+                            className="p-0.5 rounded text-gray-400 hover:bg-gray-100 disabled:opacity-30">
+                            <HiArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button type="button" onClick={() => moveEditFormField(i, 1)} disabled={i === editForm.customForm.length - 1}
+                            className="p-0.5 rounded text-gray-400 hover:bg-gray-100 disabled:opacity-30">
+                            <HiArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button type="button" onClick={() => removeEditFormField(i)}
+                            className="p-0.5 rounded text-red-400 hover:bg-red-50">
+                            <HiTrash className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <input className="input-field text-sm" placeholder="Field label" value={field.label}
+                          onChange={e => updateEditFormField(i, 'label', e.target.value)} />
+                        <select className="input-field text-sm" value={field.type}
+                          onChange={e => updateEditFormField(i, 'type', e.target.value)}>
+                          {FIELD_TYPES.map(ft => (
+                            <option key={ft.value} value={ft.value}>{ft.label}</option>
+                          ))}
+                        </select>
+                        <label className="flex items-center gap-2 text-sm">
+                          <input type="checkbox" checked={field.required}
+                            onChange={e => updateEditFormField(i, 'required', e.target.checked)} />
+                          Required
+                        </label>
+                      </div>
+                      {['dropdown', 'radio', 'checkbox'].includes(field.type) && (
+                        <input className="input-field text-xs mt-2" placeholder="Options (comma separated)"
+                          value={field.optionsInput ?? (field.options || []).join(', ')}
+                          onChange={e => updateEditFormField(i, 'optionsInput', e.target.value)} />
+                      )}
+                    </div>
+                  ))}
+
+                  {event.registrationCount > 0 && editForm.customForm?.length > 0 && (
+                    <div className="space-y-1">
+                      {editForm.customForm.map((field, i) => (
+                        <div key={i} className="text-sm text-gray-600 flex items-center gap-2 py-1">
+                          <span className="font-medium">{field.label}</span>
+                          <span className="text-xs text-gray-400">({field.type})</span>
+                          {field.required && <span className="text-xs text-red-400">required</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex gap-2">
                 <button onClick={handleUpdate} className="btn-primary">Save</button>
                 <button onClick={() => setEditing(false)} className="btn-secondary">Cancel</button>
@@ -577,6 +817,13 @@ const OrganizerEventDetail = () => {
                 {!scannerActive && (
                   <p className="text-sm text-gray-500">Start camera scanner and point at participant QR to check in automatically.</p>
                 )}
+                <div className={`w-full max-w-md rounded-lg border border-gray-200 overflow-hidden mt-3 relative ${scannerActive ? '' : 'hidden'}`}>
+                  <video ref={videoRef} className="w-full" style={{ display: 'block' }} playsInline muted />
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="w-48 h-48 border-2 border-primary-400 rounded-lg opacity-50" />
+                  </div>
+                </div>
+                <canvas ref={canvasRef} style={{ display: 'none' }} />
               </div>
             )}
 
@@ -599,10 +846,7 @@ const OrganizerEventDetail = () => {
               </div>
             )}
 
-            <div
-              id={scannerElementId}
-              className={`${scanMode === 'camera' && scannerActive ? 'block' : 'hidden'} w-full max-w-md rounded-lg border border-gray-200 overflow-hidden mt-3`}
-            />
+
 
             {scannerError && (
               <div className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{scannerError}</div>

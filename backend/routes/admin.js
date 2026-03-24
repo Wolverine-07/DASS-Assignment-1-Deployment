@@ -3,6 +3,8 @@ const router = express.Router();
 const User = require('../models/User');
 const Event = require('../models/Event');
 const Registration = require('../models/Registration');
+const Feedback = require('../models/Feedback');
+const Message = require('../models/Message');
 const PasswordResetRequest = require('../models/PasswordResetRequest');
 const { auth, authorize, generateToken } = require('../middleware/auth');
 const crypto = require('crypto');
@@ -201,6 +203,8 @@ router.delete('/organizers/:id', auth, authorize('admin'), async (req, res) => {
     // Delete all events and related data
     const eventIds = await Event.find({ organizer: organizer._id }).distinct('_id');
     await Registration.deleteMany({ event: { $in: eventIds } });
+    await Feedback.deleteMany({ event: { $in: eventIds } });
+    await Message.deleteMany({ event: { $in: eventIds } });
     await Event.deleteMany({ organizer: organizer._id });
     await PasswordResetRequest.deleteMany({ organizer: organizer._id });
     await User.updateMany(

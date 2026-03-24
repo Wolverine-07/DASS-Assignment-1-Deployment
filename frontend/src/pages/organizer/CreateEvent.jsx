@@ -105,10 +105,10 @@ const CreateEvent = () => {
       ...form,
       merchandiseItems: [...form.merchandiseItems, {
         name: '',
-        sizes: [],
-        colors: [],
-        price: 0,
-        stock: 0
+        sizesInput: '',
+        colorsInput: '',
+        price: '',
+        stock: ''
       }]
     });
   };
@@ -128,6 +128,27 @@ const CreateEvent = () => {
       return toast.error('Please fill all required fields');
     }
 
+    // Date validation
+    const now = new Date();
+    const startDate = new Date(form.startDate);
+    const endDate = new Date(form.endDate);
+    const regDeadline = new Date(form.registrationDeadline);
+
+    if (regDeadline <= now) {
+      return toast.error('Registration deadline must be in the future');
+    }
+    if (startDate <= now) {
+      return toast.error('Start date must be in the future');
+    }
+    if (endDate <= now) {
+      return toast.error('End date must be in the future');
+    }
+    if (regDeadline >= startDate) {
+      return toast.error('Registration deadline must be before start date');
+    }
+    if (startDate >= endDate) {
+      return toast.error('Start date must be before end date');
+    }
     setSaving(true);
     try {
       const normalizedCustomForm = form.customForm.map((field) => {
@@ -142,9 +163,22 @@ const CreateEvent = () => {
         };
       });
 
+      // Normalize merchandise items — parse sizes/colors from raw input strings
+      const normalizedMerchItems = form.merchandiseItems.map((item) => {
+        const { sizesInput, colorsInput, ...rest } = item;
+        return {
+          ...rest,
+          price: Number(item.price) || 0,
+          stock: Number(item.stock) || 0,
+          sizes: parseCommaSeparatedValues(sizesInput ?? item.sizes),
+          colors: parseCommaSeparatedValues(colorsInput ?? item.colors)
+        };
+      });
+
       const payload = {
         ...form,
-        customForm: normalizedCustomForm
+        customForm: normalizedCustomForm,
+        merchandiseItems: normalizedMerchItems
       };
 
       const formData = new FormData();
@@ -227,16 +261,20 @@ const CreateEvent = () => {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Start Date *</label>
                 <input type="datetime-local" className="input-field"
+                  min={new Date().toISOString().slice(0, 16)}
                   value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value })} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">End Date *</label>
                 <input type="datetime-local" className="input-field"
+                  min={form.startDate || new Date().toISOString().slice(0, 16)}
                   value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Registration Deadline *</label>
                 <input type="datetime-local" className="input-field"
+                  min={new Date().toISOString().slice(0, 16)}
+                  max={form.startDate || undefined}
                   value={form.registrationDeadline} onChange={e => setForm({ ...form, registrationDeadline: e.target.value })} />
               </div>
             </div>
@@ -386,6 +424,10 @@ const CreateEvent = () => {
                   onChange={e => setForm({ ...form, purchaseLimitPerParticipant: Number(e.target.value) })} />
               </div>
 
+              {form.merchandiseItems.length === 0 && (
+                <p className="text-gray-400 text-center py-4 mt-4">No items yet. Click "Add Item" to add merchandise.</p>
+              )}
+
               <div className="space-y-4 mt-4">
                 {form.merchandiseItems.map((item, i) => (
                   <div key={i} className="border border-gray-200 rounded-lg p-4">
@@ -395,21 +437,38 @@ const CreateEvent = () => {
                         <HiTrash className="w-4 h-4" />
                       </button>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <input className="input-field" placeholder="Item name"
-                        value={item.name} onChange={e => updateMerchItem(i, 'name', e.target.value)} />
-                      <input type="number" className="input-field" placeholder="Price (₹)" min="0"
-                        value={item.price} onChange={e => updateMerchItem(i, 'price', Number(e.target.value))} />
-                      <input type="number" className="input-field" placeholder="Stock" min="0"
-                        value={item.stock} onChange={e => updateMerchItem(i, 'stock', Number(e.target.value))} />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3 mt-3">
-                      <input className="input-field text-sm" placeholder="Sizes (comma separated, e.g. S, M, L, XL)"
-                        value={(item.sizes || []).join(', ')}
-                        onChange={e => updateMerchItem(i, 'sizes', e.target.value.split(',').map(s => s.trim()).filter(Boolean))} />
-                      <input className="input-field text-sm" placeholder="Colors (comma separated)"
-                        value={(item.colors || []).join(', ')}
-                        onChange={e => updateMerchItem(i, 'colors', e.target.value.split(',').map(c => c.trim()).filter(Boolean))} />
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Item Name *</label>
+                        <input className="input-field" placeholder="e.g., Festival T-Shirt"
+                          value={item.name} onChange={e => updateMerchItem(i, 'name', e.target.value)} />
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">Price (₹) *</label>
+                          <input type="number" className="input-field" placeholder="0" min="0"
+                            value={item.price} onChange={e => updateMerchItem(i, 'price', e.target.value)} />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">Stock *</label>
+                          <input type="number" className="input-field" placeholder="0" min="0"
+                            value={item.stock} onChange={e => updateMerchItem(i, 'stock', e.target.value)} />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">Sizes (comma separated)</label>
+                          <input className="input-field text-sm" placeholder="S, M, L, XL"
+                            value={item.sizesInput ?? (item.sizes || []).join(', ')}
+                            onChange={e => updateMerchItem(i, 'sizesInput', e.target.value)} />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-gray-600 mb-1">Colors (comma separated)</label>
+                          <input className="input-field text-sm" placeholder="Red, Blue, Black"
+                            value={item.colorsInput ?? (item.colors || []).join(', ')}
+                            onChange={e => updateMerchItem(i, 'colorsInput', e.target.value)} />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ))}

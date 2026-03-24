@@ -140,12 +140,16 @@ const ParticipantDashboard = () => {
                 </div>
                 <div className="flex items-center gap-3">
                   <span className={`badge ${getStatusBadgeClass(reg.status)} capitalize`}>{reg.status}</span>
-                  <Link
-                    to={`/participant/ticket/${reg.ticketId}`}
-                    className="text-primary-600 text-sm font-medium hover:underline"
-                  >
-                    {reg.ticketId}
-                  </Link>
+                  {reg.status === 'pending' ? (
+                    <span className="text-gray-400 text-sm">Ref: {reg.ticketId}</span>
+                  ) : (
+                    <Link
+                      to={`/participant/ticket/${reg.ticketId}`}
+                      className="text-primary-600 text-sm font-medium hover:underline"
+                    >
+                      {reg.ticketId}
+                    </Link>
+                  )}
                 </div>
               </div>
             ))}
@@ -209,12 +213,16 @@ const ParticipantDashboard = () => {
                   <span className={`badge ${getStatusBadgeClass(reg.status)} capitalize`}>
                     {reg.status}
                   </span>
-                  <Link
-                    to={`/participant/ticket/${reg.ticketId}`}
-                    className="text-primary-600 text-sm font-medium hover:underline"
-                  >
-                    {reg.ticketId}
-                  </Link>
+                  {reg.status === 'pending' ? (
+                    <span className="text-gray-400 text-sm">Ref: {reg.ticketId}</span>
+                  ) : (
+                    <Link
+                      to={`/participant/ticket/${reg.ticketId}`}
+                      className="text-primary-600 text-sm font-medium hover:underline"
+                    >
+                      {reg.ticketId}
+                    </Link>
+                  )}
                 </div>
               </div>
             ))}
